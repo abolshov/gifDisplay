@@ -1,6 +1,7 @@
 #include "gifDisplay/GifDisplay/interface/display.h"
 
 #include <math.h>
+#include <cmath>
 #include <stdlib.h> /* srand, rand */
 #include <time.h>   /* time */
 
@@ -26,6 +27,8 @@
 #include "TMath.h"
 #include "TPaletteAxis.h"
 #include "TPaveText.h"
+#include "TPave.h"
+#include "TText.h"
 #include "TStyle.h"
 #define PI 3.14159265
 
@@ -93,8 +96,8 @@ void WireStripDisplay(
     // int type,
     edm::RunNumber_t Run, edm::EventNumber_t Event, bool addEmulation, TString compareA, TString compareB,
     const vector<RecHitPoint>& rechits, const vector<SegmentLine>& segments,
-    bool plotDataStubBorders, bool overlayRecHits, bool recHitPage,
-    int doDebug) {
+    bool plotDataStubBorders, bool drawEmulStubs, bool overlayRecHits,
+    bool recHitPage, int doDebug) {
   const int alct_bx_offset = 5;  // ALCT BX offset
   const int clct_bx_offset = 1;  // CLCT BX offset
 
@@ -291,20 +294,6 @@ void WireStripDisplay(
   vector<CorrelatedLCT> alcts = findStubsInChamber(id, allalcts);
   vector<CorrelatedLCT> clcts = findStubsInChamber(id, allclcts);
   vector<CorrelatedLCT> lcts = findStubsInChamber(id, alllcts);
-  // chamber, run, event
-  stringstream ss;
-  ss << "Chamber " << (id.Endcap == 1 ? "+" : "-") << id.Station << "/"
-     << id.Ring << "/" << id.Chamber << " ";
-  ss << " run: " << Run << "  event #" << Event;
-
-  TPaveText* tex1 = new TPaveText(0.1, 0.0, 0.9, 1.0, "NDC");
-  // tex1->SetTextFont(42);
-  // tex1->AddText("Type0: No matched ALCT & No matched CLCT");
-  // tex1->AddText("Type1: Matched ALCT & No matched CLCT");
-  // tex1->AddText("Type2: No matched ALCT & Matched CLCT");
-  // tex1->AddText("Type3: Matched ALCT & Matched CLCT, but no matched LCT");
-  tex1->AddText(ss.str().c_str());
-
   vector<CorrelatedLCT> alcts_emul;
   vector<CorrelatedLCT> clcts_emul;
   vector<CorrelatedLCT> lcts_emul;
@@ -313,42 +302,69 @@ void WireStripDisplay(
     clcts_emul = findStubsInChamber(id, allclcts_emul);
     lcts_emul = findStubsInChamber(id, alllcts_emul);
   }
-  // the boxes show the Emul stubs with emulation, the Data stubs without; that
-  // set is tagged A<i>/C<i> in the colour of its box, and its LCT lines name the
-  // ALCT/CLCT with the same key wire group / key half-strip
-  tex1->AddText(!addEmulation ? "Boxes: " + compareA + " stubs (tagged)"
-                : plotDataStubBorders
-                    ? "Boxes: " + compareB + " stubs (tagged), dashed: " +
-                          compareA + " stubs"
-                    : "Boxes: " + compareB + " stubs (tagged)");
-  auto addStubLines = [&](const TString& label, const vector<CorrelatedLCT>& a,
-                          const vector<CorrelatedLCT>& c,
-                          const vector<CorrelatedLCT>& l, int alctBxOffset,
-                          int clctBxOffset, bool tagged) {
+  // which set is drawn as tagged boxes on the Anode/Comparator panels: data
+  // stubs by default, emulator stubs with drawEmulStubs (then the data stubs
+  // are dashed outlines if plotDataStubBorders); MC with emulation always
+  // draws the emulator ("Data" there is another emulator configuration)
+  const bool boxesEmul = addEmulation && (drawEmulStubs || doSimHit);
+  const bool dataDashed = boxesEmul && plotDataStubBorders;
+
+  // chamber, run, event
+  stringstream ss;
+  ss << "Chamber " << (id.Endcap == 1 ? "+" : "-") << id.Station << "/"
+     << id.Ring << "/" << id.Chamber << " ";
+  ss << " run: " << Run << "  event #" << Event;
+
+  // text pad: full-width header (chamber, run, event, box legend) and below it
+  // the stub tables: Data (left) and Emulator (right) for data with emulation,
+  // otherwise one table
+  TPaveText* tex1 = new TPaveText(0.02, 0.83, 0.98, 1.0, "NDC");
+  tex1->AddText(ss.str().c_str());
+  TString boxLegend;
+  if (!boxesEmul)
+    boxLegend = "Boxes: " + compareA + " stubs (tagged)" +
+                (addEmulation ? TString(", " + compareB + " stubs: table only")
+                              : TString(""));
+  else
+    boxLegend = "Boxes: " + compareB + " stubs (tagged)" +
+                (dataDashed ? TString(", dashed: " + compareA + " stubs")
+                            : TString(""));
+  tex1->AddText(boxLegend);
+  tex1->Draw();
+  std::vector<TObject*> textObjects;
+  textObjects.push_back(tex1);
+
+  // one row per ALCT, CLCT and LCT; the tagged (drawn) set gets its A<i>/C<i>
+  // tag and colour, and its LCTs name the ALCT/CLCT with the same key wire
+  // group / key half-strip
+  auto stubTable = [&](const TString& title, const vector<CorrelatedLCT>& a,
+                       const vector<CorrelatedLCT>& c,
+                       const vector<CorrelatedLCT>& l, int alctBxOffset,
+                       int clctBxOffset, bool tagged) {
+    TextTable t;
+    t.title = title.Data();
+    t.header = {"Tag",    "Type", "#",  "key WG", "key HS", "Qual",
+                "Pat", "Run3 pat", "CC", "bx",     "match"};
+    auto str = [](int v) { return std::to_string(v); };
+    const std::string none = "-";
     for (unsigned int i = 0; i < a.size(); i++) {
-      stringstream line;
-      if (tagged) line << "A" << i << "   ";
-      line << label << " #" << i << " ALCT keyWg " << a[i].keyWG << " Quality "
-           << a[i].quality << " Pattern " << a[i].pattern << " bx "
-           << a[i].BX + alctBxOffset;
-      TText* t = tex1->AddText(line.str().c_str());
-      if (tagged) t->SetTextColor(StubColor(i));
+      t.rows.push_back({tagged ? "A" + str(i) : "", "ALCT", str(i),
+                        str(a[i].keyWG), none, str(a[i].quality),
+                        str(a[i].pattern), none, none,
+                        str(a[i].BX + alctBxOffset), none});
+      t.rowColors.push_back(tagged ? StubColor(i) : kBlack);
     }
     for (unsigned int i = 0; i < c.size(); i++) {
-      stringstream line;
-      if (tagged) line << "C" << i << "   ";
-      line << label << " #" << i << " CLCT HS " << c[i].keyStrip << " Quality "
-           << c[i].quality << " Pattern " << c[i].pattern << " Run3_Pattern "
-           << c[i].run3_pattern << " CC 0x" << std::hex << c[i].CC << std::dec
-           << " bx " << c[i].BX + clctBxOffset;
-      TText* t = tex1->AddText(line.str().c_str());
-      if (tagged) t->SetTextColor(StubColor(i));
+      stringstream cc;
+      cc << "0x" << std::hex << c[i].CC;
+      t.rows.push_back({tagged ? "C" + str(i) : "", "CLCT", str(i), none,
+                        str(c[i].keyStrip), str(c[i].quality),
+                        str(c[i].pattern), str(c[i].run3_pattern), cc.str(),
+                        str(c[i].BX + clctBxOffset), none});
+      t.rowColors.push_back(tagged ? StubColor(i) : kBlack);
     }
     for (unsigned int i = 0; i < l.size(); i++) {
-      stringstream line;
-      line << label << " #" << i << " LCT keyWg " << l[i].keyWG << " HS "
-           << l[i].keyStrip << " Quality " << l[i].quality << " Pattern "
-           << l[i].pattern << " bx " << l[i].BX;
+      std::string match = none;
       if (tagged) {
         int ia = -1, ic = -1;
         for (unsigned int j = 0; j < a.size() && ia < 0; j++)
@@ -356,34 +372,44 @@ void WireStripDisplay(
         for (unsigned int j = 0; j < c.size() && ic < 0; j++)
           if (c[j].keyStrip == l[i].keyStrip) ic = j;
         if (ia >= 0 || ic >= 0)
-          line << "  = " << (ia >= 0 ? "A" + std::to_string(ia) : "A?") << " + "
-               << (ic >= 0 ? "C" + std::to_string(ic) : "C?");
+          match = (ia >= 0 ? "A" + str(ia) : "A?") + "+" +
+                  (ic >= 0 ? "C" + str(ic) : "C?");
       }
-      tex1->AddText(line.str().c_str());
+      t.rows.push_back({"", "LCT", str(i), str(l[i].keyWG), str(l[i].keyStrip),
+                        str(l[i].quality), str(l[i].pattern), none, none,
+                        str(l[i].BX), match});
+      t.rowColors.push_back(kBlack);
     }
+    if (t.rows.empty()) t.notes.push_back("no stubs in this chamber");
+    return t;
   };
-  // data stubs are listed with or without emulation (not for MC with sim hits)
-  if (!doSimHit) addStubLines(compareA, alcts, clcts, lcts, 0, 0, !addEmulation);
+  // data stubs are listed with or without emulation (not for MC with sim
+  // hits); reco segments are data and go below the data stubs
+  std::vector<TextTable> dataTables, emulTables;
+  if (!doSimHit)
+    dataTables.push_back(stubTable(compareA + " (TMB readout)", alcts, clcts,
+                                   lcts, 0, 0, !boxesEmul));
+  if (overlayRecHits && (!rechits.empty() || !segments.empty()))
+    dataTables.push_back(SegmentTable(id, rechits, segments));
   if (addEmulation)
-    addStubLines(compareB, alcts_emul, clcts_emul, lcts_emul, alct_bx_offset,
-                 clct_bx_offset, true);
-  /*
-          if (lcts.size() >= 1){
-              stringstream ss_lct1;
-              ss_lct1 <<"#1 LCT keyWg "<< lcts[0].keyWG <<" HS "<<
-     lcts[0].keyStrip <<" Quality "<< lcts[0].quality <<" Pattern "<<
-     lcts[0].pattern; tex1->AddText(ss_lct1.str().c_str());
-
-          }
-          if (lcts.size() >= 2){
-              stringstream ss_lct2;
-              ss_lct2 <<"#2 LCT keyWg "<< lcts[1].keyWG <<" HS "<<
-     lcts[1].keyStrip <<" Quality "<< lcts[1].quality<<" Pattern "<<
-     lcts[1].pattern; tex1->AddText(ss_lct2.str().c_str());
-          }
-          */
-  if (overlayRecHits) AddSegmentLines(id, rechits, segments, tex1);
-  tex1->Draw();
+    emulTables.push_back(stubTable("Emulator", alcts_emul, clcts_emul,
+                                   lcts_emul, alct_bx_offset, clct_bx_offset,
+                                   boxesEmul));
+  if (!doSimHit && addEmulation) {
+    DrawTables(dataTables, 0.02, 0.0, 0.495, 0.82, textObjects);
+    DrawTables(emulTables, 0.505, 0.0, 0.98, 0.82, textObjects);
+  } else {
+    // one stub table (data, or emulator for MC): stubs left and segments
+    // right if there are both, otherwise full width
+    std::vector<TextTable> tables = emulTables;
+    tables.insert(tables.end(), dataTables.begin(), dataTables.end());
+    if (tables.size() == 2) {
+      DrawTables({tables[0]}, 0.02, 0.0, 0.495, 0.82, textObjects);
+      DrawTables({tables[1]}, 0.505, 0.0, 0.98, 0.82, textObjects);
+    } else if (!tables.empty()) {
+      DrawTables(tables, 0.02, 0.0, 0.98, 0.82, textObjects);
+    }
+  }
 
   // strip hit display
   /*          c1->cd(4)->SetGridy();
@@ -427,7 +453,7 @@ void WireStripDisplay(
       new TH2F("alctDis", "", nWireGroup + 1, 0, nWireGroup + 1, 6, 1, 7);
   TPaveText* pt2 = new TPaveText(0.4, .90, 0.6, 0.96, "NDC");
 
-  if (addEmulation) {
+  if (boxesEmul) {
     WireDisplay(id, layer_wire, wire, wireDis, wireDis_text, alctDis,
                 alcts_emul);
   } else {
@@ -442,13 +468,13 @@ void WireStripDisplay(
   wireDis->GetZaxis()->SetTitleOffset(0.6);
   wireDis->SetMarkerSize(2);
   DrawTimeBinCells(wireDis, timeBinCells);
-  // ALCT boxes, one per stub: the drawn set tagged, the other set dashed on top
-  // (so a matching data stub shows as a dashed line along the emulator box)
+  // ALCT boxes, one per stub: the drawn set tagged; with drawEmulStubs the data
+  // set dashed on top (a matching data stub = dashed line along the emul box)
   std::set<int> wireLayers;
   for (int i : layer_wire) wireLayers.insert(int(wire[i].first.Layer));
-  DrawStubBoxes(alctDis, 0, addEmulation ? alcts_emul : alcts, wireLayers, true,
+  DrawStubBoxes(alctDis, 0, boxesEmul ? alcts_emul : alcts, wireLayers, true,
                 stubBoxes);
-  if (addEmulation && plotDataStubBorders)
+  if (dataDashed)
     DrawStubBoxes(alctDis, 0, alcts, wireLayers, false, stubBoxes);
   if (overlayRecHits) RecoOverlay(id, 0, rechits, segments, recoOverlays);
   pt2->Draw();
@@ -464,7 +490,7 @@ void WireStripDisplay(
                                       0, nStrip * 2 + 2, 6, 1, 7);
   TH2F* clctDis =
       new TH2F("clctDis", "", nStrip * 2 + 2, 0, nStrip * 2 + 2, 6, 1, 7);
-  if (addEmulation)
+  if (boxesEmul)
     ComparatorDisplay(id, layer_comparator, comparator, comparatorDis,
                       comparatorDis_text, clctDis, clcts_emul);
   else
@@ -478,13 +504,13 @@ void WireStripDisplay(
   wireDis->GetZaxis()->SetTitleSize(0.08);
   wireDis->GetZaxis()->SetTitleOffset(0.6);
   DrawTimeBinCells(comparatorDis, timeBinCells);
-  // CLCT boxes, one per stub: the drawn set tagged, the other set dashed on top
+  // CLCT boxes, one per stub: the drawn set tagged, data dashed on top if asked
   std::set<int> comparatorLayers;
   for (int i : layer_comparator)
     comparatorLayers.insert(int(comparator[i].first.Layer));
-  DrawStubBoxes(clctDis, 1, addEmulation ? clcts_emul : clcts, comparatorLayers,
+  DrawStubBoxes(clctDis, 1, boxesEmul ? clcts_emul : clcts, comparatorLayers,
                 true, stubBoxes);
-  if (addEmulation && plotDataStubBorders)
+  if (dataDashed)
     DrawStubBoxes(clctDis, 1, clcts, comparatorLayers, false, stubBoxes);
   if (overlayRecHits) RecoOverlay(id, 2, rechits, segments, recoOverlays);
 
@@ -538,15 +564,14 @@ void WireStripDisplay(
     c2->cd(3);
     gPad->SetTopMargin(0.0);
     gPad->SetBottomMargin(0.0);
-    TPaveText* tex2 = new TPaveText(0.1, 0.0, 0.9, 1.0, "NDC");
-    tex2->AddText(ss.str().c_str());
-    AddSegmentLines(id, rechits, segments, tex2);
-    if (segments.empty() && rechits.empty()) tex2->AddText("no CSC rechits in this chamber");
-    tex2->Draw();
+    TextTable chamberLine;
+    chamberLine.title = ss.str();
+    DrawTables({chamberLine, SegmentTable(id, rechits, segments)}, 0.02, 0.02,
+               0.98, 0.98, recHitPageObjects);
     c2->Update();
     c2->Print(name + ".pdf)");
     recHitPageObjects.insert(recHitPageObjects.end(),
-                             {ptWire, ptStrip, tex2, recHitWireFrame,
+                             {ptWire, ptStrip, recHitWireFrame,
                               recHitStripFrame});
     delete c2;
   }
@@ -563,6 +588,7 @@ void WireStripDisplay(
   destroy(timeBinCells);
   destroy(stubBoxes);
   destroy(recHitPageObjects);
+  destroy(textObjects);
 
   delete c1;
   delete wireDis;
@@ -578,7 +604,8 @@ void WireStripDisplay(
   delete clctDis;
   delete alctDis;
   delete cfebNotReadOut;
-  delete tex1;
+  // tex1 is in textObjects (deleted by destroy above); deleting it again here
+  // was a double free that corrupted the heap (random later segfaults)
 }
 
 bool ChamberUsedForEventDisplay(CSCDetID id, vector<CSCDetID> usedChamber) {
@@ -1717,7 +1744,7 @@ void RecoOverlay(CSCDetID id, int axis, const vector<RecHitPoint>& rechits,
   const bool doStagger = !(id.Station == 1 && (id.Ring == 1 || id.Ring == 4));
   // panel x of a point; strip s spans [s-1, s) in RecHitPoint/SegmentLine and
   // [s, s+1) on the strip panel; wire group w spans [w-1, w) on the wire panel
-  auto xOf = [&](int layer, double strip, int wireGroup) {
+  auto xOf = [&](int layer, double strip, double wireGroup) {
     const double stagger = (doStagger && layer % 2 == 1) ? 1. : 0.;
     if (axis == 0) return wireGroup - 0.5;
     if (axis == 1) return strip + 1. + 0.5 * stagger;
@@ -1950,27 +1977,177 @@ void DrawCFEBBorders(CSCDetID id, int nCFEB, std::vector<TObject*>& objects) {
   }
 }
 
-void AddSegmentLines(CSCDetID id, const vector<RecHitPoint>& rechits,
-                     const vector<SegmentLine>& segments, TPaveText* text) {
+TextTable SegmentTable(CSCDetID id, const vector<RecHitPoint>& rechits,
+                       const vector<SegmentLine>& segments) {
   // CSC segments, key positions on layer 3 in LCT units (0-based half-strip and
   // wire group); like the CLCT key half-strip, it includes the +1 half-strip
   // stagger of layer 3 outside ME1/1
   const int keyLayerStagger =
       (id.Station == 1 && (id.Ring == 1 || id.Ring == 4)) ? 0 : 1;
+  TextTable t;
+  if (segments.empty() && rechits.empty()) {
+    t.notes.push_back("no CSC rechits in this chamber");
+    return t;
+  }
+  t.header = {"RecoSeg", "nHits", "chi2/ndof", "key HS", "key WG"};
+  // global muon columns (addRecoMuons): set for all segments of the event or none
+  const bool muCols = !segments.empty() && segments[0].muChecked;
+  if (muCols) {
+    for (const char* c : {"mu #", "mu pT", "q", "eta"}) t.header.push_back(c);
+  }
+  bool sharedMu = false, anySA = false;
   for (unsigned int iseg = 0; iseg < segments.size(); iseg++) {
     const SegmentLine& seg = segments[iseg];
-    stringstream ss_seg;
-    ss_seg << "RecoSeg #" << iseg << " nHits " << seg.nHits << " chi2/ndof "
-           << std::fixed << std::setprecision(1) << seg.chi2 << "/" << seg.ndof;
+    stringstream chi2;
+    chi2 << std::fixed << std::setprecision(1) << seg.chi2 << "/" << seg.ndof;
+    std::string keyHS = "-", keyWG = "-";
     for (unsigned int j = 0; j < seg.layer.size(); j++) {
       if (seg.layer[j] != 3) continue;
-      ss_seg << " key HS " << int(2 * seg.strip[j]) + keyLayerStagger
-             << " key WG "
-             << seg.wireGroup[j] - 1;
+      keyHS = std::to_string(int(2 * seg.strip[j]) + keyLayerStagger);
+      // integer WG of the nearest wire (the fractional WG is only for drawing)
+      keyWG = std::to_string(seg.wireGroupInt[j] - 1);
     }
-    text->AddText(ss_seg.str().c_str())
-        ->SetTextColor(kSegmentColors[iseg % kNSegmentColors]);
+    t.rows.push_back({std::to_string(iseg), std::to_string(seg.nHits),
+                      chi2.str(), keyHS, keyWG});
+    if (muCols) {
+      std::vector<std::string>& row = t.rows.back();
+      if (seg.muIndex >= 0) {
+        stringstream pt, eta;
+        pt << std::fixed << std::setprecision(1) << seg.muPt;
+        eta << std::fixed << std::setprecision(2) << seg.muEta;
+        row.push_back(std::to_string(seg.muIndex) +
+                      (seg.muNGlobal > 1 ? "*" : ""));
+        row.push_back(pt.str());
+        row.push_back(seg.muCharge > 0 ? "+1" : "-1");
+        row.push_back(eta.str());
+        sharedMu = sharedMu || seg.muNGlobal > 1;
+      } else {
+        row.push_back(seg.muSA >= 0 ? "SA" + std::to_string(seg.muSA) : "-");
+        anySA = anySA || seg.muSA >= 0;
+        row.insert(row.end(), {"-", "-", "-"});
+      }
+    }
+    t.rowColors.push_back(kSegmentColors[iseg % kNSegmentColors]);
+  }
+  if (segments.empty()) t.notes.push_back("no CSC segments");
+  if (muCols) {
+    t.notes.push_back("mu: global muon using the segment (muons1stStep)");
+    if (anySA) t.notes.push_back("SA<i>: only in standalone track of muon i");
+    if (sharedMu) t.notes.push_back("*: in several global tracks, first shown");
   }
   if (!rechits.empty())
-    text->AddText("RecHits: filled = on a RecoSeg, open = not on a segment");
+    t.notes.push_back("RecHits: filled = on a RecoSeg, open = not");
+  return t;
+}
+
+void DrawTables(const std::vector<TextTable>& tables, double x1, double y1,
+                double x2, double y2, std::vector<TObject*>& objects) {
+  TPave* frame = new TPave(x1, y1, x2, y2, 1, "NDC");
+  frame->SetFillColor(kWhite);
+  frame->Draw();
+  objects.push_back(frame);
+
+  // pad size in pixels; text sizes are fractions of the smaller one
+  const double padW = gPad->UtoPixel(1.), padH = gPad->VtoPixel(0.);
+  const double padRef = std::min(padW, padH);
+  const double mx = 0.012, my = 0.03;  // inner margins (NDC)
+  const double left = x1 + mx, right = x2 - mx, avail = right - left;
+
+  // height in rows: title, header + rows, notes, 0.3 rows between tables
+  double nLines = 0;
+  for (unsigned int k = 0; k < tables.size(); k++) {
+    const TextTable& t = tables[k];
+    nLines += (t.title.empty() ? 0 : 1) + t.notes.size() +
+              (t.header.empty() ? 0 : 1 + t.rows.size()) + (k > 0 ? 0.3 : 0);
+  }
+  if (nLines == 0) return;
+  const double rowH = std::min(0.1, (y2 - y1 - 2 * my) / nLines);
+  double size = 0.8 * rowH * padH / padRef;
+
+  // text width in NDC; estimate from the length if the font metrics are not
+  // available
+  auto textWidth = [&](const std::string& s, double tsize, int font) {
+    if (s.empty()) return 0.;  // the font metrics give garbage for ""
+    TText text;
+    text.SetTextFont(font);
+    text.SetTextSize(tsize);
+    UInt_t w = 0, h = 0;
+    text.GetTextExtent(w, h, s.c_str());
+    const double px = w > 0 ? double(w) : 0.55 * s.size() * tsize * padRef;
+    return px / padW;
+  };
+  auto columnWidths = [&](const TextTable& t, double tsize) {
+    std::vector<double> widths(t.header.size(), 0.);
+    for (unsigned int j = 0; j < t.header.size(); j++) {
+      widths[j] = textWidth(t.header[j], tsize, 62);
+      for (const auto& row : t.rows)
+        if (j < row.size())
+          widths[j] = std::max(widths[j], textWidth(row[j], tsize, 42));
+    }
+    return widths;
+  };
+  // shrink the font until every table (with a minimal column gap), title and
+  // note fits the box width
+  for (const TextTable& t : tables) {
+    double need = 0;
+    for (double w : columnWidths(t, size)) need += w;
+    if (!t.header.empty())
+      need += (t.header.size() - 1) * 0.8 * size * padRef / padW;
+    need = std::max(need, textWidth(t.title, size, 62));
+    for (const auto& note : t.notes) need = std::max(need, textWidth(note, size, 42));
+    if (need > avail) size *= avail / need;
+  }
+
+  auto addText = [&](double x, double y, const std::string& s, int align,
+                     int font, int color) {
+    TText* text = new TText(x, y, s.c_str());
+    text->SetNDC();
+    text->SetTextAlign(align);
+    text->SetTextFont(font);
+    text->SetTextSize(size);
+    text->SetTextColor(color);
+    text->Draw();
+    objects.push_back(text);
+  };
+  double y = y2 - my;  // top of the next line
+  for (unsigned int k = 0; k < tables.size(); k++) {
+    const TextTable& t = tables[k];
+    if (k > 0) y -= 0.3 * rowH;
+    if (!t.title.empty()) {
+      addText(left, y - 0.5 * rowH, t.title, 12, 62, kBlack);
+      y -= rowH;
+    }
+    if (!t.header.empty()) {
+      // columns sized to their content, the free width shared as equal gaps;
+      // every cell is centred in its column
+      const std::vector<double> widths = columnWidths(t, size);
+      double sum = 0;
+      for (double w : widths) sum += w;
+      const double gap = (avail - sum) / widths.size();
+      std::vector<double> centers;
+      double x = left;
+      for (double w : widths) {
+        centers.push_back(x + 0.5 * (w + gap));
+        x += w + gap;
+      }
+      for (unsigned int j = 0; j < t.header.size(); j++)
+        addText(centers[j], y - 0.5 * rowH, t.header[j], 22, 62, kBlack);
+      y -= rowH;
+      TLine* line = new TLine(left, y, right, y);
+      line->SetNDC();
+      line->SetLineColor(kGray + 1);
+      line->Draw();
+      objects.push_back(line);
+      for (unsigned int i = 0; i < t.rows.size(); i++) {
+        const int color = i < t.rowColors.size() ? t.rowColors[i] : kBlack;
+        for (unsigned int j = 0; j < t.rows[i].size() && j < centers.size(); j++)
+          addText(centers[j], y - 0.5 * rowH, t.rows[i][j], 22, 42, color);
+        y -= rowH;
+      }
+    }
+    for (const auto& note : t.notes) {
+      addText(left, y - 0.5 * rowH, note, 12, 42, kGray + 2);
+      y -= rowH;
+    }
+  }
 }

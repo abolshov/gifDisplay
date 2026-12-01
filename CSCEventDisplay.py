@@ -64,7 +64,15 @@ options.register("overlayRecHits", True, VarParsing.multiplicity.singleton, VarP
                  "False = 2-page pdf, page 1 without rechits, page 2 with RecHit wire/strip panels.")
 options.register("plotDataStubBorders", True, VarParsing.multiplicity.singleton, VarParsing.varType.bool,
                  "With re-emulation: True = data stubs as dashed outlines on top of the emulator boxes; "
-                 "False = only the emulator boxes.")
+                 "False = only the emulator boxes. Only used with drawEmulStubs=True.")
+options.register("addRecoMuons", False, VarParsing.multiplicity.singleton, VarParsing.varType.bool,
+                 "With addRecHits (data only): run the full RAW->RECO chain needed for muons1stStep "
+                 "(tracking + standalone/global muons, run on demand) and add the global muon matched "
+                 "to each CSC segment (index, pT, charge, eta) to the segment table. Slow start-up.")
+options.register("drawEmulStubs", False, VarParsing.multiplicity.singleton, VarParsing.varType.bool,
+                 "With re-emulation: False = data stubs as tagged boxes on the Anode/Comparator panels, "
+                 "emulator stubs only in the text table; True = emulator stubs as tagged boxes "
+                 "(data stubs dashed if plotDataStubBorders). MC always draws the emulator stubs.")
 options.parseArguments()
 process_era = Run3
 # process_era = Phase2C17I13M9
@@ -102,6 +110,13 @@ process.load("CalibMuon.CSCCalibration.CSCL1TPLookupTableEP_cff")
 process.load('L1Trigger.L1TGEM.simGEMDigis_cff')
 process.load("DQM.L1TMonitor.L1TdeCSCTPG_cfi")
 process.load("DQM.L1TMonitor.L1TdeGEMTPG_cfi")
+# full data RAW->RECO (only for addRecoMuons): the modules run on demand, only those
+# needed for muons1stStep (see the Task associated with the display path below).
+# Loaded after the unpacker cfis: RawToDigi_cff redefines muonCSCDigis, muonGEMDigis, ...
+# as clones with the same parameters, loading them first fails ("Trying to override")
+if options.addRecoMuons and options.addRecHits and not options.mc:
+    process.load("Configuration.StandardSequences.RawToDigi_Data_cff")
+    process.load("Configuration.StandardSequences.Reconstruction_Data_cff")
 
 # process.options = cms.untracked.PSet(
 # 	SkipEvent = cms.untracked.vstring('LogicError','ProductNotFound')
@@ -410,8 +425,11 @@ doGEMCSC = cms.untracked.bool(options.doGEMCSC),
 addRecHits = cms.untracked.bool(options.addRecHits and not options.mc),
 cscRecHitTagSrc = cms.untracked.InputTag("csc2DRecHits"),
 cscSegmentTagSrc = cms.untracked.InputTag("cscSegments"),
+addRecoMuons = cms.untracked.bool(options.addRecoMuons and options.addRecHits and not options.mc),
+muonTagSrc = cms.untracked.InputTag("muons1stStep"),
 overlayRecHits = cms.untracked.bool(options.overlayRecHits),
 plotDataStubBorders = cms.untracked.bool(options.plotDataStubBorders),
+drawEmulStubs = cms.untracked.bool(options.drawEmulStubs),
 #doGEMDisplay = cms.untracked.bool(options.runME11ILT or options.runME21ILT or options.l1GEM),
 #doGEMDisplay = cms.untracked.bool(options.doGEMCSC),
 doGEMDisplay = cms.untracked.bool(options.doGEMDisplay and (options.runME11ILT or options.runME21ILT or options.l1GEM or options.doGEMCSC)),
@@ -523,6 +541,13 @@ if options.l1:
 if options.addRecHits and not options.mc:
       process.cscLocalReco = cms.Path(process.muonCSCDigis * process.csc2DRecHits * process.cscSegments)
       process.schedule.extend([process.cscLocalReco])
+      if options.addRecoMuons:
+            # global muons for the segment table: RawToDigi + RECO as a Task on the
+            # display path, so the framework runs only the modules GifDisplay needs
+            # for muons1stStep (tracker local reco, tracking, standalone/global muons,
+            # calo for the muon ID); they use the same cscSegments as the display
+            process.recoMuonTask = cms.Task(process.RawToDigiTask, process.reconstructionTask)
+            process.display.associate(process.recoMuonTask)
 
 process.schedule.extend([process.display])
 

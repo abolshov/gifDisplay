@@ -46,13 +46,28 @@ void WireStripDisplay(TString address, CSCDetID id, vector<SIMHIT>& simhits,
                       bool addEmulation, TString compareA, TString compareB,
                       const vector<RecHitPoint>& rechits,
                       const vector<SegmentLine>& segments,
-                      bool plotDataStubBorders, bool overlayRecHits,
-                      bool recHitPage, int doDebug = 0);
+                      bool plotDataStubBorders, bool drawEmulStubs,
+                      bool overlayRecHits, bool recHitPage, int doDebug = 0);
 // CFEB boundaries (dashed, solid at the ME1b/ME1a border) on the current pad
 void DrawCFEBBorders(CSCDetID id, int nCFEB, std::vector<TObject*>& objects);
-// "RecoSeg #i ..." lines (segment colours) and the rechit marker legend
-void AddSegmentLines(CSCDetID id, const vector<RecHitPoint>& rechits,
-                     const vector<SegmentLine>& segments, TPaveText* text);
+// a small text table for the text pad: optional bold title line, a header row,
+// one row per entry (each row in its own colour) and plain note lines below
+struct TextTable {
+  std::string title;  // "" = no title line
+  std::vector<std::string> header;  // column names; empty = notes only
+  std::vector<std::vector<std::string> > rows;
+  std::vector<int> rowColors;  // one per row
+  std::vector<std::string> notes;
+};
+// draws the tables one below the other in a framed NDC box of the current pad;
+// columns are sized to their content and spread over the box width, the font
+// shrinks when there are many rows or the columns do not fit
+void DrawTables(const std::vector<TextTable>& tables, double x1, double y1,
+                double x2, double y2, std::vector<TObject*>& objects);
+// CSC segment table (segment colours), key HS/WG on layer 3 in LCT units, and
+// the rechit marker legend as a note
+TextTable SegmentTable(CSCDetID id, const vector<RecHitPoint>& rechits,
+                       const vector<SegmentLine>& segments);
 // rec-hit markers and segment lines on a panel; axis: 0 = wire group,
 // 1 = strip, 2 = comparator half-strip
 // cells of a time-bin histogram (wire/comparator panels): one colour per time

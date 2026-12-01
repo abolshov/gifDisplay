@@ -291,7 +291,17 @@ struct SegmentLine {
   int ndof;
   vector<int> layer;
   vector<double> strip;
-  vector<int> wireGroup;
+  vector<double> wireGroup;  // fractional WG: centre of WG w at w (see GifDisplay.cc)
+  vector<int> wireGroupInt;  // wire group of the nearest wire (1-based), for key WG
+  // global muon of the segment (addRecoMuons, see GifDisplay.cc "Reco muons")
+  bool muChecked = false;  // association evaluated (muon collection present)
+  int muIndex = -1;        // global muon (index in muons1stStep), -1 = none
+  int muNGlobal = 0;       // number of global tracks containing the segment
+  double muPt = -1;        // globalTrack()->pt()
+  int muCharge = 0;        // globalTrack()->charge()
+  double muEta = 0;        // globalTrack()->eta()
+  int muSA = -1;           // not on a global track: muon whose standalone track
+                           // contains the segment, -1 = none
 };
 
 struct CorrelatedLCT {

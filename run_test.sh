@@ -17,7 +17,9 @@ ARGS=(
     "doGEMDisplay=true"           # false: no GE1/1 plots (emulation unchanged)
     "addRecHits=false"            # true: run CSC local reco, show rechits + segments (data only)
     "overlayRecHits=true"         # with addRecHits: false = rechits on page 2 of the pdf
-    "plotDataStubBorders=true"    # with l1=true: false = no dashed data-stub outlines
+    "addRecoMuons=false"          # with addRecHits (data): true = run RAW->RECO, global muon per segment in the table (slow)
+    "plotDataStubBorders=true"    # with drawEmulStubs=true: false = no dashed data-stub outlines
+    "drawEmulStubs=false"         # with l1=true: true = emulator stubs as boxes (default: data boxes)
     # "inputFiles=file:/eos/cms/store/group/upgrade/GEMCSC_Trigger_PhaseII/Phase2Spring24_DYtoLL50_00d881de-dccf-4232-b4a7-39083949f5fd.root"
     "inputFiles=file:/eos/cms/store/data/Run2026D/Muon0/RAW/v1/000/403/775/00001/d2fef35b-ee86-4a98-87db-6d2786bd8e40.root"
     # "inputFiles=file:/eos/cms/store/data/Run2026D/Muon0/RAW-RECO/ZMu-PromptReco-v1/000/403/567/00000/0766bd68-6506-422c-80af-d7ad017dbe07.root"

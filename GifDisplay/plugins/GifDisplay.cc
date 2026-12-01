@@ -26,6 +26,7 @@
 #include "DataFormats/CSCRecHit/interface/CSCRecHit2D.h"
 #include "DataFormats/Common/interface/Handle.h"
 #include "DataFormats/GEMDigi/interface/GEMPadDigi.h"
+#include "DataFormats/MuonDetId/interface/MuonSubdetId.h"
 #include "DataFormats/GEMDigi/interface/GEMPadDigiCluster.h"
 #include "DataFormats/GEMDigi/interface/GEMPadDigiClusterCollection.h"
 #include "DataFormats/GEMDigi/interface/GEMPadDigiCollection.h"
@@ -170,6 +171,7 @@ class GifDisplay : public edm::one::EDAnalyzer<edm::one::SharedResources> {
 
   edm::EDGetTokenT<CSCRecHit2DCollection> cscRecHitTagSrc;
   edm::EDGetTokenT<CSCSegmentCollection> cscSegmentTagSrc;
+  edm::EDGetTokenT<reco::MuonCollection> muonTagSrc;
 
   edm::ESGetToken<CSCGeometry, MuonGeometryRecord> cscToken_;
   edm::ESGetToken<GEMGeometry, MuonGeometryRecord> gemToken_;
@@ -203,7 +205,9 @@ class GifDisplay : public edm::one::EDAnalyzer<edm::one::SharedResources> {
   bool addSimHits;
   bool addRecHits;
   bool overlayRecHits;       // rechits on the hit panels, else on a 2nd page
-  bool plotDataStubBorders;  // dashed data-stub outlines with emulation
+  bool addRecoMuons;         // global muon of each segment in the segment table
+  bool plotDataStubBorders;  // dashed data-stub outlines with emulator boxes
+  bool drawEmulStubs;        // emulator (not data) stubs as boxes on the panels
   bool doGEMDisplay;
   bool doGEMCSC;
 };
@@ -270,6 +274,7 @@ GifDisplay::GifDisplay(const edm::ParameterSet& iConfig)
   overlayRecHits = iConfig.getUntrackedParameter<bool>("overlayRecHits", true);
   plotDataStubBorders =
       iConfig.getUntrackedParameter<bool>("plotDataStubBorders", true);
+  drawEmulStubs = iConfig.getUntrackedParameter<bool>("drawEmulStubs", false);
   if (addRecHits) {
     cscRecHitTagSrc = consumes<CSCRecHit2DCollection>(
         iConfig.getUntrackedParameter<edm::InputTag>(
@@ -278,6 +283,12 @@ GifDisplay::GifDisplay(const edm::ParameterSet& iConfig)
         iConfig.getUntrackedParameter<edm::InputTag>(
             "cscSegmentTagSrc", edm::InputTag("cscSegments")));
   }
+  addRecoMuons =
+      addRecHits && iConfig.getUntrackedParameter<bool>("addRecoMuons", false);
+  if (addRecoMuons)
+    muonTagSrc = consumes<reco::MuonCollection>(
+        iConfig.getUntrackedParameter<edm::InputTag>(
+            "muonTagSrc", edm::InputTag("muons1stStep")));
 
   eventDisplayDir = iConfig.getUntrackedParameter<std::string>(
       "eventDisplayDir",
@@ -873,6 +884,64 @@ void GifDisplay::analyze(const edm::Event& iEvent,
       return CSCDetId(id.endcap(), id.station(), ring, id.chamber());
     };
 
+    //------------------------------ Reco muons ------------------------------
+    // CSC hits of each muon's global and standalone track. In both tracks the
+    // CSC hits are whole segments (chamber DetId, layer 0) copied from
+    // cscSegments, so a segment is on muon i's global track if a CSC hit of
+    // globalTrack() has the segment's DetId and local position (within
+    // 1e-3 cm). Several global muons: the first (lowest index) is shown and
+    // muNGlobal counts them. Not on any global track but on the standalone
+    // (outerTrack) track of muon i: muSA = i.
+    using HitList = std::vector<std::pair<CSCDetId, LocalPoint>>;
+    std::vector<HitList> muGlbHits, muStaHits;
+    edm::Handle<reco::MuonCollection> muons;
+    if (addRecoMuons) {
+      iEvent.getByToken(muonTagSrc, muons);
+      if (!muons.isValid()) {
+        cout << "Event " << Event << " no reco::Muon collection, skip muons"
+             << endl;
+      } else {
+        auto cscHits = [](const reco::TrackRef& trk) {
+          HitList out;
+          if (trk.isNull() || !trk->extra().isAvailable()) return out;
+          for (auto it = trk->recHitsBegin(); it != trk->recHitsEnd(); ++it) {
+            if (!(*it)->isValid()) continue;
+            const DetId id = (*it)->geographicalId();
+            if (id.det() != DetId::Muon || id.subdetId() != MuonSubdetId::CSC)
+              continue;
+            out.emplace_back(CSCDetId(id), (*it)->localPosition());
+          }
+          return out;
+        };
+        for (unsigned int imu = 0; imu < muons->size(); imu++) {
+          const reco::Muon& mu = (*muons)[imu];
+          muGlbHits.push_back(mu.isGlobalMuon() ? cscHits(mu.globalTrack())
+                                                : HitList());
+          muStaHits.push_back(mu.isStandAloneMuon() ? cscHits(mu.outerTrack())
+                                                    : HitList());
+          if (doDebug > 0) {
+            cout << "Event " << Event << " muon " << imu << " glb "
+                 << mu.isGlobalMuon() << " sta " << mu.isStandAloneMuon()
+                 << " trk " << mu.isTrackerMuon() << " pt " << mu.pt();
+            if (mu.isGlobalMuon())
+              cout << " glbPt " << mu.globalTrack()->pt() << " q "
+                   << mu.globalTrack()->charge() << " eta "
+                   << mu.globalTrack()->eta();
+            cout << " CSC hits glb " << muGlbHits.back().size() << " sta "
+                 << muStaHits.back().size() << endl;
+          }
+        }
+      }
+    }
+    auto onTrack = [](const HitList& hits, const CSCDetId& id,
+                      const LocalPoint& lp) {
+      for (const auto& h : hits)
+        if (h.first == id && std::abs(h.second.x() - lp.x()) < 1e-3 &&
+            std::abs(h.second.y() - lp.y()) < 1e-3)
+          return true;
+      return false;
+    };
+
     // segments first, so rechits used by a segment can be flagged
     std::vector<std::pair<CSCDetId, LocalPoint>> segmentHits;
     edm::Handle<CSCSegmentCollection> segments;
@@ -900,7 +969,52 @@ void GifDisplay::analyze(const edm::Event& iEvent,
           const auto* layerG = layer->geometry();
           line.layer.push_back(l);
           line.strip.push_back(layerG->strip(lp) + (segId.ring() == 4 ? 64 : 0));
-          line.wireGroup.push_back(layerG->wireGroup(layerG->nearestWire(lp)));
+          // fractional wire group: interpolate linearly in local y between the
+          // centre of the nearest wire group and the neighbour on the side of
+          // lp (inward neighbour at the edges, i.e. extrapolate), so a straight
+          // segment is drawn straight on the wire panel (an integer WG makes a
+          // step at each WG boundary). f == wg exactly at the WG centre.
+          const int wg = layerG->wireGroup(layerG->nearestWire(lp));
+          const int nWG = layerG->numberOfWireGroups();
+          const double y0 = layerG->yOfWireGroup(wg, lp.x());
+          int nb = (wg < nWG) ? wg + 1 : wg - 1;
+          double y1 = layerG->yOfWireGroup(nb, lp.x());
+          if ((lp.y() - y0) * (y1 - y0) < 0) {  // lp is on the other side
+            const int other = 2 * wg - nb;
+            if (other >= 1 && other <= nWG) {
+              nb = other;
+              y1 = layerG->yOfWireGroup(nb, lp.x());
+            }
+          }
+          double fwg = wg;
+          if (nb >= 1 && nb <= nWG && std::abs(y1 - y0) > 1e-6)
+            fwg = wg + (nb - wg) * (lp.y() - y0) / (y1 - y0);
+          line.wireGroup.push_back(fwg);
+          line.wireGroupInt.push_back(wg);
+          if (doDebug > 1)
+            cout << "Segment " << segId << " layer " << l << " local y "
+                 << lp.y() << " WG " << wg << " fractional WG " << fwg << endl;
+        }
+        if (addRecoMuons && muons.isValid()) {
+          line.muChecked = true;
+          const LocalPoint segPos = seg.localPosition();
+          for (unsigned int imu = 0; imu < muGlbHits.size(); imu++) {
+            if (!onTrack(muGlbHits[imu], segId, segPos)) continue;
+            if (line.muNGlobal++ > 0) continue;
+            const reco::TrackRef glb = (*muons)[imu].globalTrack();
+            line.muIndex = imu;
+            line.muPt = glb->pt();
+            line.muCharge = glb->charge();
+            line.muEta = glb->eta();
+          }
+          for (unsigned int imu = 0; imu < muStaHits.size() &&
+                                     line.muIndex < 0 && line.muSA < 0;
+               imu++)
+            if (onTrack(muStaHits[imu], segId, segPos)) line.muSA = imu;
+          if (doDebug > 0)
+            cout << "Event " << Event << " segment " << segId << " nHits "
+                 << line.nHits << " global muon " << line.muIndex << " (of "
+                 << line.muNGlobal << ") SA muon " << line.muSA << endl;
         }
         segment_map[displayChamber(segId)].push_back(line);
         for (const auto& hit : seg.specificRecHits())
@@ -984,7 +1098,8 @@ void GifDisplay::analyze(const edm::Event& iEvent,
                      compareA, compareB,
                      rechit_map[CSCDetId(endcapL, stationL, ringL, chamberL)],
                      segment_map[CSCDetId(endcapL, stationL, ringL, chamberL)],
-                     plotDataStubBorders, addRecHits && overlayRecHits,
+                     plotDataStubBorders, drawEmulStubs,
+                     addRecHits && overlayRecHits,
                      addRecHits && !overlayRecHits);
     // if (stationL == 1 and (ringL== 1 or ringL==2))
     if (doGEMDisplay and stationL == 1 and (ringL == 1)) {  // only GE11 now
