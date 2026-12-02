@@ -70,6 +70,29 @@ static const char* kADCColorsHex[] = {"#fed976", "#feb24c", "#fd8d3c",
                                       "#2b000b"};
 static const double kADCBandWidth = 50.;
 
+// wire-group panels: wire group w is drawn at [w-1, w), so integer x values are
+// wire-group boundaries. The axis runs from 0 to nWG+1 rounded up to a multiple
+// of the label step (5 for <= 64 wire groups, 10 above), so that with ROOT's
+// tick optimisation off every tick lands on an integer.
+static int WireGroupLabelStep(int nWG) { return nWG > 64 ? 10 : 5; }
+static int WireGroupAxisMax(int nWG) {
+  const int step = WireGroupLabelStep(nWG);
+  return ((nWG + 1 + step - 1) / step) * step;
+}
+// labels every 5 WG + one tick per WG (<= 64 WG, axis max <= 65); labels every
+// 10 WG, medium tick every 5, small tick every WG (> 64 WG, axis max >= 70).
+// Takes the axis made with WireGroupAxisMax (clones such as the page-2 frame
+// inherit the settings).
+static void SetWireGroupTicks(TAxis* axis) {
+  const int axisMax = int(axis->GetXmax() + 0.5);
+  const int step = axisMax > 65 ? 10 : 5;
+  const int n1 = axisMax / step;
+  if (step == 5)
+    axis->SetNdivisions(n1 + 100 * 5, kFALSE);
+  else
+    axis->SetNdivisions(n1 + 100 * 2 + 10000 * 5, kFALSE);
+}
+
 vector<CorrelatedLCT> findStubsInChamber(CSCDetID id,
                                          vector<CSCIDLCTs> alllcts) {
   vector<CorrelatedLCT> lcts;
@@ -263,7 +286,8 @@ void WireStripDisplay(
   pt3->Draw();
 
   TH2F* simhitWireDis =
-      new TH2F("simhitWireDis", "", nWireGroup + 1, 0, nWireGroup + 1, 6, 1, 7);
+      new TH2F("simhitWireDis", "", WireGroupAxisMax(nWireGroup), 0,
+               WireGroupAxisMax(nWireGroup), 6, 1, 7);
   TH2F* simhitWireDis_text = new TH2F("simhitWireDis_text", "", nWireGroup, 0,
                                       nWireGroup + 1, 6, 1, 7);
   TPaveText* pt1 = new TPaveText(0.4, .90, 0.6, 0.96, "NDC");
@@ -445,12 +469,12 @@ void WireStripDisplay(
   c1->cd(padWire)->SetGridy();
   gPad->SetTopMargin(0.15);
   gPad->SetBottomMargin(0.2);
-  TH2F* wireDis =
-      new TH2F("wireDis", "", nWireGroup + 1, 0, nWireGroup + 1, 6, 1, 7);
+  // bin w = wire group w at [w-1, w); axis 0..WireGroupAxisMax (tick spacing)
+  const int wgAxisMax = WireGroupAxisMax(nWireGroup);
+  TH2F* wireDis = new TH2F("wireDis", "", wgAxisMax, 0, wgAxisMax, 6, 1, 7);
   TH2F* wireDis_text =
       new TH2F("wireDis_text", "", nWireGroup, 0, nWireGroup + 1, 6, 1, 7);
-  TH2F* alctDis =
-      new TH2F("alctDis", "", nWireGroup + 1, 0, nWireGroup + 1, 6, 1, 7);
+  TH2F* alctDis = new TH2F("alctDis", "", wgAxisMax, 0, wgAxisMax, 6, 1, 7);
   TPaveText* pt2 = new TPaveText(0.4, .90, 0.6, 0.96, "NDC");
 
   if (boxesEmul) {
@@ -777,7 +801,7 @@ void SimHitWireDisplay(CSCDetID id, vector<int>& layer_simhit,
   wireDis->GetYaxis()->SetTitleSize(0.11);
   wireDis->GetXaxis()->SetTitleOffset(0.81);
   wireDis->GetYaxis()->SetTitleOffset(0.2);
-  wireDis->GetXaxis()->SetNdivisions(2012);
+  SetWireGroupTicks(wireDis->GetXaxis());
   wireDis->GetYaxis()->SetNdivisions(110);
   wireDis->SetTitle("");
 
@@ -1634,7 +1658,7 @@ void WireDisplay(CSCDetID id, vector<int>& layer_wire, vector<WIRE>& wire,
   wireDis->GetXaxis()->SetTitleOffset(0.81);
   wireDis->GetYaxis()->SetTitleOffset(0.2);
   wireDis->SetTitle("");  //"Anode Hit Timing");
-  wireDis->GetXaxis()->SetNdivisions(2012);
+  SetWireGroupTicks(wireDis->GetXaxis());
   wireDis->GetYaxis()->SetNdivisions(110);
 }
 
@@ -1906,13 +1930,6 @@ void DrawStubBoxes(TH2F* frame, int kind, vector<CorrelatedLCT>& stubs,
       const double x2 = cells->GetXaxis()->GetBinUpEdge(last);
       const double y1 = cells->GetYaxis()->GetBinLowEdge(iy);
       const double y2 = cells->GetYaxis()->GetBinUpEdge(iy);
-      if (tagged) {
-        TBox* hatch = new TBox(x1, y1, x2, y2);
-        hatch->SetFillStyle(3244);
-        hatch->SetFillColorAlpha(kBlack, 0.5);
-        hatch->Draw();
-        objects.push_back(hatch);
-      }
       if (tagged) {
         TBox* outline = new TBox(x1, y1, x2, y2);
         outline->SetFillStyle(0);
