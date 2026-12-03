@@ -47,7 +47,8 @@ void WireStripDisplay(TString address, CSCDetID id, vector<SIMHIT>& simhits,
                       const vector<RecHitPoint>& rechits,
                       const vector<SegmentLine>& segments,
                       bool plotDataStubBorders, bool drawEmulStubs,
-                      bool overlayRecHits, bool recHitPage, int doDebug = 0);
+                      bool overlayRecHits, bool recHitPage,
+                      bool useRemadeCLCTBX = false, int doDebug = 0);
 // CFEB boundaries (dashed, solid at the ME1b/ME1a border) on the current pad
 void DrawCFEBBorders(CSCDetID id, int nCFEB, std::vector<TObject*>& objects);
 // a small text table for the text pad: optional bold title line, a header row,

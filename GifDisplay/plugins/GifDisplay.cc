@@ -141,8 +141,9 @@ class GifDisplay : public edm::one::EDAnalyzer<edm::one::SharedResources> {
 
   void fillALCT(edm::Handle<CSCALCTDigiCollection> digicollection,
                 vector<CSCIDLCTs>& alct_container);
+  // eventBX >= 0: also store fullBX and the remade BX (data CLCTs only)
   void fillCLCT(edm::Handle<CSCCLCTDigiCollection> digicollection,
-                vector<CSCIDLCTs>& clct_container);
+                vector<CSCIDLCTs>& clct_container, int eventBX = -1);
   void fillCorrLCT(edm::Handle<CSCCorrelatedLCTDigiCollection> digicollection,
                    vector<CSCIDLCTs>& lct_container);
   void fillGEMCluster(GEMPadDigiClusterCollection gemclusters,
@@ -208,6 +209,7 @@ class GifDisplay : public edm::one::EDAnalyzer<edm::one::SharedResources> {
   bool addRecoMuons;         // global muon of each segment in the segment table
   bool plotDataStubBorders;  // dashed data-stub outlines with emulator boxes
   bool drawEmulStubs;        // emulator (not data) stubs as boxes on the panels
+  bool useRemadeCLCTBX;      // data CLCT table rows also show the remade BX
   bool doGEMDisplay;
   bool doGEMCSC;
 };
@@ -275,6 +277,8 @@ GifDisplay::GifDisplay(const edm::ParameterSet& iConfig)
   plotDataStubBorders =
       iConfig.getUntrackedParameter<bool>("plotDataStubBorders", true);
   drawEmulStubs = iConfig.getUntrackedParameter<bool>("drawEmulStubs", false);
+  useRemadeCLCTBX =
+      iConfig.getUntrackedParameter<bool>("useRemadeCLCTBX", false);
   if (addRecHits) {
     cscRecHitTagSrc = consumes<CSCRecHit2DCollection>(
         iConfig.getUntrackedParameter<edm::InputTag>(
@@ -830,7 +834,13 @@ void GifDisplay::analyze(const edm::Event& iEvent,
   // CLCT
   edm::Handle<CSCCLCTDigiCollection> clcts;
   iEvent.getByToken(clctDigiTagSrc, clcts);
-  fillCLCT(clcts, clct_container);
+  // remade data CLCT BX uses the event's bunch crossing (L1A BX from the FED
+  // header) as BX_
+  if (useRemadeCLCTBX && doDebug > 0)
+    cout << "Event " << Event << " bunchCrossing() = " << iEvent.bunchCrossing()
+         << " (BX_ for the remade CLCT BX)" << endl;
+  fillCLCT(clcts, clct_container,
+           useRemadeCLCTBX ? iEvent.bunchCrossing() : -1);
 
   // LCT
   edm::Handle<CSCCorrelatedLCTDigiCollection> lcts;
@@ -1100,7 +1110,7 @@ void GifDisplay::analyze(const edm::Event& iEvent,
                      segment_map[CSCDetId(endcapL, stationL, ringL, chamberL)],
                      plotDataStubBorders, drawEmulStubs,
                      addRecHits && overlayRecHits,
-                     addRecHits && !overlayRecHits);
+                     addRecHits && !overlayRecHits, useRemadeCLCTBX);
     // if (stationL == 1 and (ringL== 1 or ringL==2))
     if (doGEMDisplay and stationL == 1 and (ringL == 1)) {  // only GE11 now
       if (doDebug)
@@ -1172,7 +1182,7 @@ void GifDisplay::fillALCT(edm::Handle<CSCALCTDigiCollection> digicoll,
 }
 
 void GifDisplay::fillCLCT(edm::Handle<CSCCLCTDigiCollection> digicoll,
-                          vector<CSCIDLCTs>& clct_container) {
+                          vector<CSCIDLCTs>& clct_container, int eventBX) {
   for (CSCCLCTDigiCollection::DigiRangeIterator j = digicoll->begin();
        j != digicoll->end(); j++) {
     const CSCCLCTDigiCollection::Range& range = (*j).second;
@@ -1199,6 +1209,22 @@ void GifDisplay::fillCLCT(edm::Handle<CSCCLCTDigiCollection> digicoll,
       tmplct.BX = digiIt->getBX();
       tmplct.CC = digiIt->getCompCode();
       tmplct.run3_pattern = digiIt->getRun3Pattern();
+      if (eventBX >= 0) {
+        // 163 = L1-TMB offset, 3 = ANCHOR-BX, 2 = PreTrigger; folded into
+        // (-1782, 1782] with the orbit length 3564: the pre-trigger BXN can be
+        // at the end of the previous orbit (seen: fullBX 3496-3498 with
+        // bunchCrossing 99 gave 3565-3567 instead of 1-3)
+        tmplct.fullBX = digiIt->getFullBX();
+        tmplct.remadeBX = tmplct.fullBX - eventBX + 163 + 3 + 2;
+        tmplct.remadeBX = ((tmplct.remadeBX % 3564) + 3564) % 3564;
+        if (tmplct.remadeBX > 1782) tmplct.remadeBX -= 3564;
+        tmplct.hasRemadeBX = true;
+        if (doDebug > 0)
+          cout << "remadeCLCTBX " << idLCT << " HS " << tmplct.keyStrip
+               << " bx " << tmplct.BX << " fullBX " << tmplct.fullBX
+               << " bunchCrossing " << eventBX << " remade "
+               << tmplct.remadeBX << endl;
+      }
       tmpidlcts.second.push_back(tmplct);
 
       if (doDebug > 2) cout << "fillCLCT " << idLCT << endl;

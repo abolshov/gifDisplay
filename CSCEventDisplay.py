@@ -73,6 +73,10 @@ options.register("drawEmulStubs", False, VarParsing.multiplicity.singleton, VarP
                  "With re-emulation: False = data stubs as tagged boxes on the Anode/Comparator panels, "
                  "emulator stubs only in the text table; True = emulator stubs as tagged boxes "
                  "(data stubs dashed if plotDataStubBorders). MC always draws the emulator stubs.")
+options.register("useRemadeCLCTBX", False, VarParsing.multiplicity.singleton, VarParsing.varType.bool,
+                 "Data only: add a 're-bx' column to the Data stub table with the remade CLCT BX "
+                 "= getFullBX() (TMB pre-trigger BXN) - event bunchCrossing() + 163 + 3 + 2 "
+                 "(L1-TMB offset, anchor BX, pre-trigger). The original bx is still shown.")
 options.parseArguments()
 process_era = Run3
 # process_era = Phase2C17I13M9
@@ -430,6 +434,7 @@ muonTagSrc = cms.untracked.InputTag("muons1stStep"),
 overlayRecHits = cms.untracked.bool(options.overlayRecHits),
 plotDataStubBorders = cms.untracked.bool(options.plotDataStubBorders),
 drawEmulStubs = cms.untracked.bool(options.drawEmulStubs),
+useRemadeCLCTBX = cms.untracked.bool(options.useRemadeCLCTBX and not options.mc),
 #doGEMDisplay = cms.untracked.bool(options.runME11ILT or options.runME21ILT or options.l1GEM),
 #doGEMDisplay = cms.untracked.bool(options.doGEMCSC),
 doGEMDisplay = cms.untracked.bool(options.doGEMDisplay and (options.runME11ILT or options.runME21ILT or options.l1GEM or options.doGEMCSC)),

@@ -120,7 +120,11 @@ void WireStripDisplay(
     edm::RunNumber_t Run, edm::EventNumber_t Event, bool addEmulation, TString compareA, TString compareB,
     const vector<RecHitPoint>& rechits, const vector<SegmentLine>& segments,
     bool plotDataStubBorders, bool drawEmulStubs, bool overlayRecHits,
-    bool recHitPage, int doDebug) {
+    bool recHitPage, bool useRemadeCLCTBX, int doDebug) {
+  // added to the EMULATOR ALCT/CLCT bx in the stub table only (column
+  // "bx+off"): emulator EDM ALCTs have central BX 3, CLCTs 7, LCTs 8
+  // (CSCConstants ALCT/CLCT/LCT_CENTRAL_BX), so +5/+1 put ALCT/CLCT on the LCT
+  // reference; data stubs and emulator LCTs get no offset
   const int alct_bx_offset = 5;  // ALCT BX offset
   const int clct_bx_offset = 1;  // CLCT BX offset
 
@@ -360,31 +364,46 @@ void WireStripDisplay(
 
   // one row per ALCT, CLCT and LCT; the tagged (drawn) set gets its A<i>/C<i>
   // tag and colour, and its LCTs name the ALCT/CLCT with the same key wire
-  // group / key half-strip
+  // group / key half-strip. "bx" = digi getBX(), "bx+off" = bx + the hard-coded
+  // offset ("-" where none applies: data stubs, LCTs); "re-bx" (data CLCTs,
+  // useRemadeCLCTBX) = remade BX from the pre-trigger BXN
   auto stubTable = [&](const TString& title, const vector<CorrelatedLCT>& a,
                        const vector<CorrelatedLCT>& c,
                        const vector<CorrelatedLCT>& l, int alctBxOffset,
-                       int clctBxOffset, bool tagged) {
+                       int clctBxOffset, bool tagged, bool remadeCol) {
     TextTable t;
     t.title = title.Data();
-    t.header = {"Tag",    "Type", "#",  "key WG", "key HS", "Qual",
-                "Pat", "Run3 pat", "CC", "bx",     "match"};
+    t.header = {"Tag", "Type", "#",  "WG", "HS",     "Qual",
+                "Pat", "R3pat", "CC", "bx", "bx+off"};
+    if (remadeCol) t.header.push_back("re-bx");
+    t.header.push_back("match");
     auto str = [](int v) { return std::to_string(v); };
     const std::string none = "-";
+    auto withOff = [&](int bx, int off) {
+      return off != 0 ? str(bx + off) : none;
+    };
+    // rows are built without the match column, "re-bx" and "match" appended
+    auto finish = [&](std::vector<std::string> row, const std::string& rebx,
+                      const std::string& match) {
+      if (remadeCol) row.push_back(rebx);
+      row.push_back(match);
+      t.rows.push_back(row);
+    };
     for (unsigned int i = 0; i < a.size(); i++) {
-      t.rows.push_back({tagged ? "A" + str(i) : "", "ALCT", str(i),
-                        str(a[i].keyWG), none, str(a[i].quality),
-                        str(a[i].pattern), none, none,
-                        str(a[i].BX + alctBxOffset), none});
+      finish({tagged ? "A" + str(i) : "", "ALCT", str(i), str(a[i].keyWG),
+              none, str(a[i].quality), str(a[i].pattern), none, none,
+              str(a[i].BX), withOff(a[i].BX, alctBxOffset)},
+             none, none);
       t.rowColors.push_back(tagged ? StubColor(i) : kBlack);
     }
     for (unsigned int i = 0; i < c.size(); i++) {
       stringstream cc;
       cc << "0x" << std::hex << c[i].CC;
-      t.rows.push_back({tagged ? "C" + str(i) : "", "CLCT", str(i), none,
-                        str(c[i].keyStrip), str(c[i].quality),
-                        str(c[i].pattern), str(c[i].run3_pattern), cc.str(),
-                        str(c[i].BX + clctBxOffset), none});
+      finish({tagged ? "C" + str(i) : "", "CLCT", str(i), none,
+              str(c[i].keyStrip), str(c[i].quality), str(c[i].pattern),
+              str(c[i].run3_pattern), cc.str(), str(c[i].BX),
+              withOff(c[i].BX, clctBxOffset)},
+             c[i].hasRemadeBX ? str(c[i].remadeBX) : none, none);
       t.rowColors.push_back(tagged ? StubColor(i) : kBlack);
     }
     for (unsigned int i = 0; i < l.size(); i++) {
@@ -399,12 +418,19 @@ void WireStripDisplay(
           match = (ia >= 0 ? "A" + str(ia) : "A?") + "+" +
                   (ic >= 0 ? "C" + str(ic) : "C?");
       }
-      t.rows.push_back({"", "LCT", str(i), str(l[i].keyWG), str(l[i].keyStrip),
-                        str(l[i].quality), str(l[i].pattern), none, none,
-                        str(l[i].BX), match});
+      finish({"", "LCT", str(i), str(l[i].keyWG), str(l[i].keyStrip),
+              str(l[i].quality), str(l[i].pattern), none, none, str(l[i].BX),
+              none},
+             none, match);
       t.rowColors.push_back(kBlack);
     }
     if (t.rows.empty()) t.notes.push_back("no stubs in this chamber");
+    if (alctBxOffset != 0 || clctBxOffset != 0)
+      t.notes.push_back("bx+off = bx + " + str(alctBxOffset) + " (ALCT), + " +
+                        str(clctBxOffset) + " (CLCT); LCT: no offset");
+    if (remadeCol)
+      t.notes.push_back(
+          "re-bx = CLCT fullBX - event BX + 163 + 3 + 2 (L1-TMB, anchor, pretrig)");
     return t;
   };
   // data stubs are listed with or without emulation (not for MC with sim
@@ -412,13 +438,13 @@ void WireStripDisplay(
   std::vector<TextTable> dataTables, emulTables;
   if (!doSimHit)
     dataTables.push_back(stubTable(compareA + " (TMB readout)", alcts, clcts,
-                                   lcts, 0, 0, !boxesEmul));
+                                   lcts, 0, 0, !boxesEmul, useRemadeCLCTBX));
   if (overlayRecHits && (!rechits.empty() || !segments.empty()))
     dataTables.push_back(SegmentTable(id, rechits, segments));
   if (addEmulation)
     emulTables.push_back(stubTable("Emulator", alcts_emul, clcts_emul,
                                    lcts_emul, alct_bx_offset, clct_bx_offset,
-                                   boxesEmul));
+                                   boxesEmul, false));
   if (!doSimHit && addEmulation) {
     DrawTables(dataTables, 0.02, 0.0, 0.495, 0.82, textObjects);
     DrawTables(emulTables, 0.505, 0.0, 0.98, 0.82, textObjects);
@@ -2006,7 +2032,7 @@ TextTable SegmentTable(CSCDetID id, const vector<RecHitPoint>& rechits,
     t.notes.push_back("no CSC rechits in this chamber");
     return t;
   }
-  t.header = {"RecoSeg", "nHits", "chi2/ndof", "key HS", "key WG"};
+  t.header = {"RecoSeg", "nHits", "chi2/ndof", "HS", "WG"};
   // global muon columns (addRecoMuons): set for all segments of the event or none
   const bool muCols = !segments.empty() && segments[0].muChecked;
   if (muCols) {

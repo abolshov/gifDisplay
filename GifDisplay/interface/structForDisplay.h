@@ -315,6 +315,11 @@ struct CorrelatedLCT {
   int eighthStrip;
   int slope;
   int bend;
+  // data CLCTs only (useRemadeCLCTBX): getFullBX() (TMB pre-trigger BXN) and
+  // remadeBX = fullBX - event bunchCrossing() + 163 + 3 + 2
+  int fullBX;
+  int remadeBX;
+  bool hasRemadeBX;
   CorrelatedLCT() {
     this->keyStrip = -1;
     this->keyWG = -1;
@@ -326,6 +331,9 @@ struct CorrelatedLCT {
     this->eighthStrip = -1;
     this->slope = -1;
     this->bend = -1;
+    this->fullBX = -1;
+    this->remadeBX = -1;
+    this->hasRemadeBX = false;
   }
 };
 
